@@ -123,6 +123,7 @@ if(BUILD_TESTING AND NOT SKIP_SSL_TESTS)
   unset(prog_openssl_new)
 
   if(SSL_TESTS)
+    file(GLOB SSL_TEST_CONFIGS ${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cnf)
     add_custom_command(
 	OUTPUT  tests/test_certs/generated
 	COMMAND ${CMAKE_COMMAND} -E make_directory tests
@@ -131,7 +132,8 @@ if(BUILD_TESTING AND NOT SKIP_SSL_TESTS)
 		              --source=${CMAKE_CURRENT_SOURCE_DIR}/tests
 		              --dest=tests
 	COMMAND touch tests/test_certs/generated
-	DEPENDS core prolog_home clib)
+	DEPENDS core prolog_home clib
+		${CMAKE_CURRENT_BINARY_DIR}/mkcerts.pl ${SSL_TEST_CONFIGS})
     add_custom_target(
 	test_certificates ALL
 	DEPENDS tests/test_certs/generated)

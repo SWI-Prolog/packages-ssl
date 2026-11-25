@@ -74,6 +74,7 @@
 
 :- predicate_options(ssl_context/3, 3,
                      [ host(atom),
+                       always_check_subject(boolean),
                        port(integer),
                        cacerts(list),
                        certificate_file(atom),
@@ -140,6 +141,16 @@ easily be used.
 %     verification fails with the error `hostname_mismatch` unless
 %     the cert_verify_hook/5 accepts the certificate.  The option
 %     peer_cert(false) disables certificate verification.
+%     * always_check_subject(+Boolean)
+%     If `true` (default `false`), also match the host(HostName)
+%     against the _Common Name_ (CN) of the certificate's subject.
+%     Following RFC 9525, OpenSSL 4.1 and later match the host name
+%     only against the certificate's _Subject Alternative Names_
+%     (SAN), so servers whose certificate names the host only in
+%     its CN are rejected with `hostname_mismatch`.  This option
+%     restores the old behaviour.  Older versions of OpenSSL use the
+%     CN only if the certificate has no DNS SAN; with this option
+%     they use it even if it has.
 %     * certificate_file(+FileName)
 %     Specify where the certificate file can be found. This can be the
 %     same as the key_file(+FileName) option.  A server _must_ have at
@@ -368,8 +379,8 @@ ssl_add_certificate_key(SSL0, Cert, Key, SSL) :-
 %
 %   SSL is the same as SSL0, except for the options specified in
 %   Options.  The following options are supported: close_notify/1,
-%   close_parent/1, host/1, peer_cert/1, ecdh_curve/1,
-%   min_protocol_version/1, max_protocol_version/1,
+%   close_parent/1, host/1, always_check_subject/1, peer_cert/1,
+%   ecdh_curve/1, min_protocol_version/1, max_protocol_version/1,
 %   disable_ssl_methods/1, sni_hook/1, cert_verify_hook/1,
 %   alpn_protocols/1, and alpn_protocol_hook/1. See ssl_context/3 for
 %   more information about these options. This predicate allows you to

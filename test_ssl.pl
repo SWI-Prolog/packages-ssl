@@ -639,6 +639,22 @@ zz(Goal):-
     ).
 
 
+%!  cn_matched_by_default is semidet.
+%
+%   True when OpenSSL matches the host against the subject CN if the
+%   certificate has no DNS SAN.  OpenSSL 4.1 dropped this (RFC 9525).
+
+cn_matched_by_default :-
+    current_prolog_flag(ssl_library_version, Version),
+    split_string(Version, " ", "", [Lib, VersionString|_]),
+    (   Lib == "OpenSSL"
+    ->  split_string(VersionString, ".", "", [MajorS, MinorS|_]),
+        number_string(Major, MajorS),
+        number_string(Minor, MinorS),
+        Major*100+Minor < 401
+    ;   true
+    ).
+
 test_verify_hook(_,_,_,_,Error):-
     (   certificate_verification_result(Error)
     ->  true    % pre 1.1.1h we could get two calls claiming `verified`.
@@ -665,8 +681,20 @@ test_crl_hook(_SSL, Cert, _Chain, _Tail, revoked):-
     \+memberchk(revoked(Serial, _RevocationTime), Revocations).
 
 
-test('Valid certificate, correct hostname in CN, signed by trusted CA', VerificationResults:Status == [verified]:true):-
+% Certificate 1 names the host only in its subject CN.  OpenSSL 4.1
+% and later no longer match the CN unless always_check_subject(true)
+% is given (RFC 9525).
+
+test('Valid certificate, correct hostname in CN, signed by trusted CA', VerificationResults:Status == Expected:true):-
+    (   cn_matched_by_default
+    ->  Expected = [verified]
+    ;   Expected = [hostname_mismatch, verified]
+    ),
     do_verification_test(1, try_ssl_client('www.example.com', test_verify_hook), VerificationResults, Status).
+test('Valid certificate, correct hostname in CN, always_check_subject', VerificationResults:Status == [verified]:true):-
+    do_verification_test(1, try_ssl_client('www.example.com', test_verify_hook, [always_check_subject(true)]), VerificationResults, Status).
+test('Valid certificate, correct hostname in SAN, always_check_subject', VerificationResults:Status == [verified]:true):-
+    do_verification_test(2, try_ssl_client('www.example.com', test_verify_hook, [always_check_subject(true)]), VerificationResults, Status).
 test('Valid certificate, no host given, hook accepts', VerificationResults:Status == [hostname_mismatch, verified]:true):-
     do_verification_test(1, try_ssl_client_nohost(test_verify_hook), VerificationResults, Status).
 test('Valid certificate, no host given, no hook', Status = error(_)):-

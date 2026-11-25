@@ -70,6 +70,7 @@ CN=localhost
  
 basicConstraints = CA:FALSE
 keyUsage = nonRepudiation, digitalSignature, keyEncipherment
+subjectAltName = DNS:localhost
 
 [ usr_cert ]
 basicConstraints=CA:FALSE

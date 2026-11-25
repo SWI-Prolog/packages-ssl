@@ -104,6 +104,7 @@ static atom_t ATOM_warning;
 static atom_t ATOM_server;
 static atom_t ATOM_client;
 static atom_t ATOM_host;
+static atom_t ATOM_always_check_subject;
 static atom_t ATOM_peer_cert;
 static atom_t ATOM_cert_verify_hook;
 static atom_t ATOM_close_parent;
@@ -221,6 +222,7 @@ typedef struct pl_ssl
   PL_SSL_ROLE          role;
 
   int                  close_parent;
+  bool                 always_check_subject;
   atom_t               atom;
   BOOL                 close_notify;
 
@@ -1968,6 +1970,7 @@ ssl_new(void)
         new->max_protocol.is_set = false;
 
         new->host                = NULL;
+        new->always_check_subject = false;
 
 	new->cacerts             = NULL;
         new->certificate_file    = NULL;
@@ -3221,14 +3224,12 @@ ssl_ssl_bio(PL_SSL *config, IOSTREAM* sread, IOSTREAM* swrite,
   if ( config->role == PL_SSL_CLIENT )
   { int is_ip = false;
     X509_VERIFY_PARAM *param = SSL_get0_param(instance->ssl);
-    /* This could in theory be user-configurable. The documentation at
-       https://wiki.openssl.org/index.php/Manual:X509_check_host(3)
-       says that the flag is 'usually 0', however
-    */
- /* X509_VERIFY_PARAM_set_hostflags(param,
-                                    X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
- */
-    X509_VERIFY_PARAM_set_hostflags(param, 0);
+    /* OpenSSL 4.1 no longer matches the subject CN by default (RFC 9525).
+       always_check_subject(true) restores that. */
+    X509_VERIFY_PARAM_set_hostflags(param,
+				    config->always_check_subject
+				      ? X509_CHECK_FLAG_ALWAYS_CHECK_SUBJECT
+				      : 0);
     if ( config->host &&
 	 X509_VERIFY_PARAM_set1_ip_asc(param, config->host) )
     { is_ip = true;			/* IP address: check IP SAN */
@@ -3420,6 +3421,13 @@ parse_malleable_options(PL_SSL *conf, module_t module, term_t options)
 	return false;
 
       set_string(conf, host, s);
+    } else if ( name == ATOM_always_check_subject )
+    { int val;
+
+      if ( !get_bool_arg(1, head, &val) )
+	return false;
+
+      conf->always_check_subject = val;
     } else if ( name == ATOM_peer_cert )
     { int val;
 
@@ -4090,6 +4098,7 @@ pl_ssl_copy_context(term_t term_old, term_t term_new)
 
   set_string(new, password,	    old->password);
   set_string(new, host,		    old->host);
+  new->always_check_subject = old->always_check_subject;
   set_string(new, certificate_file, old->certificate_file);
   set_string(new, key_file,	    old->key_file);
   set_string(new, cipher_list,	    old->cipher_list);
@@ -4421,6 +4430,7 @@ install_ssl4pl(void)
   MKATOM(server);
   MKATOM(client);
   MKATOM(host);
+  MKATOM(always_check_subject);
   MKATOM(peer_cert);
   MKATOM(cert_verify_hook);
   MKATOM(close_parent);

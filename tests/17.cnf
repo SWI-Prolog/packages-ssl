@@ -70,6 +70,7 @@ CN=www.example.com
  
 basicConstraints = CA:FALSE
 keyUsage = nonRepudiation
+subjectAltName = DNS:www.example.com
 
 [ usr_cert ]
 basicConstraints=CA:FALSE
