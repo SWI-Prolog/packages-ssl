@@ -83,6 +83,7 @@
                        password(any),
                        cipher_list(any),
                        ecdh_curve(any),
+                       groups(any),
                        pem_password_hook(callable),
                        cacert_file(any),
                        crl(any),
@@ -247,6 +248,38 @@ easily be used.
 %     Specify a curve for ECDHE ciphers. If this option is not
 %     specified, the OpenSSL default parameters are used.  With
 %     OpenSSL prior to 1.1.0, `prime256v1` is used by default.
+%     * groups(+Groups)
+%     Specify the groups that can be used for the key exchange.
+%     Groups is an atom or string holding one or more group names
+%     separated by colons, for example `'X25519MLKEM768:X25519'`.
+%     It is passed to SSL_CTX_set1_groups_list() of OpenSSL, which
+%     defines the syntax and how a group is selected.  This option
+%     generalizes ecdh_curve/1 to multiple groups and to groups
+%     that are not elliptic curves.  If both options are specified,
+%     ecdh_curve/1 is ignored.  If this option is not specified,
+%     the OpenSSL defaults are used.
+%
+%     Notably, this option can ask for a _post-quantum_ hybrid such
+%     as `X25519MLKEM768`.  Such a group protects the connection
+%     against an attacker that records it now and decrypts it when
+%     a sufficiently large quantum computer becomes available.
+%     Specifying only such groups, as in `groups('X25519MLKEM768')`,
+%     makes the negotiation fail if the peer does not support them.
+%     Note that OpenSSL does not use the list as a strict order of
+%     preference: if Groups also holds a classical group, that group
+%     may be selected even if both peers support a post-quantum
+%     group that precedes it.  The post-quantum groups require
+%     TLS 1.3 and are provided by OpenSSL 3.5 and later, which also
+%     uses `X25519MLKEM768` by default.
+%
+%     The available groups depend on the version and configuration
+%     of OpenSSL.  A domain error `ssl_groups` is raised if OpenSSL
+%     does not accept Groups, for example because it does not know
+%     one of the groups.  As of OpenSSL 3.3, a group whose name is
+%     prefixed with `?` is ignored if it is unknown.  A server uses
+%     the groups of the context that is passed to ssl_negotiate/5:
+%     the groups of a context selected by sni_hook/1 or
+%     alpn_protocol_hook/1 are not used.
 %     * peer_cert(+Boolean)
 %     Trigger the request of our peer's certificate while
 %     establishing the SSL layer. This option is automatically
@@ -380,7 +413,7 @@ ssl_add_certificate_key(SSL0, Cert, Key, SSL) :-
 %   SSL is the same as SSL0, except for the options specified in
 %   Options.  The following options are supported: close_notify/1,
 %   close_parent/1, host/1, always_check_subject/1, peer_cert/1,
-%   ecdh_curve/1, min_protocol_version/1, max_protocol_version/1,
+%   ecdh_curve/1, groups/1, min_protocol_version/1, max_protocol_version/1,
 %   disable_ssl_methods/1, sni_hook/1, cert_verify_hook/1,
 %   alpn_protocols/1, and alpn_protocol_hook/1. See ssl_context/3 for
 %   more information about these options. This predicate allows you to

@@ -62,6 +62,7 @@
 test_ssl :-
     run_tests([ ssl_options,
 		ssl_server,
+		ssl_groups,
 		ssl_keys,
 		https_open,
 		ssl_certificates,
@@ -474,6 +475,136 @@ get_client_pwd(_SSL, "apenoot2") :-
     debug(passwd, 'Returning password from client passwd hook', []).
 
 :- end_tests(ssl_server).
+
+		 /*******************************
+		 *            GROUPS            *
+		 *******************************/
+
+:- begin_tests(ssl_groups, [condition(current_prolog_flag(threads, true))]).
+
+% Test the groups/1 option.  A handshake can only succeed if server and
+% client share a key exchange group.  TLS 1.3 always needs one, whereas
+% older versions can use a key exchange that does not use groups.
+
+%!  groups_handshake(+ServerOptions, +ClientOptions) is det.
+%
+%   Negotiate a connection between a server and a client and echo a
+%   line.  The server uses a copy of its context to verify that the
+%   groups are copied.
+%
+%   @error ssl_error(_,_,_,_) if the negotiation fails.
+
+groups_handshake(ServerOptions, ClientOptions) :-
+    ssl_test_file('tests/test_certs/rootCA/cacert.pem', CaCerts),
+    ssl_test_file('tests/test_certs/server-cert.pem', ServerCert),
+    ssl_test_file('tests/test_certs/server-key.pem', ServerKey),
+    ssl_context(server, Server0,
+		[ certificate_file(ServerCert),
+		  key_file(ServerKey),
+		  password("apenoot1")
+		| ServerOptions
+		]),
+    ssl_set_options(Server0, Server, []),
+    ssl_context(client, Client,
+		[ host(localhost),
+		  cacerts([file(CaCerts)])
+		| ClientOptions
+		]),
+    tcp_socket(Socket),
+    tcp_setopt(Socket, reuseaddr),
+    tcp_bind(Socket, localhost:Port),
+    tcp_listen(Socket, 5),
+    setup_call_cleanup(
+	thread_create(groups_server(Server, Socket), Id, []),
+	groups_client(Client, Port),
+	( thread_join(Id, _),
+	  tcp_close_socket(Socket)
+	)).
+
+groups_server(SSL, Socket) :-
+    tcp_accept(Socket, Client, _Peer),
+    setup_call_cleanup(
+	tcp_open_socket(Client, PlainIn, PlainOut),
+	catch(groups_echo(SSL, PlainIn, PlainOut), _, true),
+	( close(PlainOut, [force(true)]),
+	  close(PlainIn, [force(true)])
+	)).
+
+groups_echo(SSL, PlainIn, PlainOut) :-
+    set_stream(PlainIn, timeout(10)),
+    ssl_negotiate(SSL, PlainIn, PlainOut, SSLIn, SSLOut),
+    read_line_to_codes(SSLIn, Codes),
+    format(SSLOut, '~s~n', [Codes]),
+    flush_output(SSLOut),
+    call_cleanup(close(SSLOut), close(SSLIn)).
+
+groups_client(SSL, Port) :-
+    tcp_socket(S),
+    setup_call_cleanup(
+	tcp_connect(S, localhost:Port, PlainIn, PlainOut),
+	groups_client_1(SSL, PlainIn, PlainOut),
+	( close(PlainOut, [force(true)]),
+	  close(PlainIn, [force(true)])
+	)).
+
+groups_client_1(SSL, PlainIn, PlainOut) :-
+    set_stream(PlainIn, timeout(10)),
+    setup_call_cleanup(
+	ssl_negotiate(SSL, PlainIn, PlainOut, SSLIn, SSLOut),
+	( format(SSLOut, 'Hello~n', []),
+	  flush_output(SSLOut),
+	  read_line_to_codes(SSLIn, Codes),
+	  assertion(Codes == `Hello`)
+	),
+	( close(SSLOut, [force(true)]),
+	  close(SSLIn, [force(true)])
+	)).
+
+%!  has_groups(+Groups) is semidet.
+%
+%   True if the SSL library knows all groups of Groups.
+
+has_groups(Groups) :-
+    catch(ssl_context(client, _, [host(localhost), groups(Groups)]),
+	  _, fail).
+
+has_tls13 :-
+    catch(ssl_context(client, _, [ host(localhost),
+				   min_protocol_version(tlsv1_3)
+				 ]),
+	  _, fail).
+
+tls13([min_protocol_version(tlsv1_3)]).
+
+test(unknown, error(domain_error(ssl_groups, no_such_group))) :-
+    ssl_context(client, _, [host(localhost), groups(no_such_group)]).
+test(unknown_set_options, error(domain_error(ssl_groups, no_such_group))) :-
+    ssl_context(client, SSL, [host(localhost)]),
+    ssl_set_options(SSL, _, [groups(no_such_group)]).
+test(shared) :-
+    groups_handshake([groups('P-384')], [groups('P-384')]).
+test(shared_one, condition(has_tls13)) :-
+    tls13(TLS13),
+    groups_handshake([groups('P-384')], [groups('P-256:P-384')|TLS13]).
+test(not_shared, [condition(has_tls13), error(ssl_error(_,_,_,_))]) :-
+    tls13(TLS13),
+    groups_handshake([groups('P-384')], [groups('P-256')|TLS13]).
+% groups/1 overrules ecdh_curve/1
+test(ecdh_curve, condition(has_tls13)) :-
+    tls13(TLS13),
+    groups_handshake([ecdh_curve(prime256v1), groups('P-384')],
+		     [groups('P-384')|TLS13]).
+% Post-quantum hybrid, provided by OpenSSL 3.5 and later
+test(post_quantum, condition(has_groups('X25519MLKEM768'))) :-
+    groups_handshake([groups('X25519MLKEM768')],
+		     [groups('X25519MLKEM768')]).
+test(post_quantum_only, [ condition(has_groups('X25519MLKEM768:X25519')),
+			  error(ssl_error(_,_,_,_))
+			]) :-
+    groups_handshake([groups('X25519MLKEM768')],
+		     [groups('X25519')]).
+
+:- end_tests(ssl_groups).
 
 		 /*******************************
 		 *             CERTS            *

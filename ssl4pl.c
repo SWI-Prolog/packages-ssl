@@ -114,6 +114,7 @@ static atom_t ATOM_min_protocol_version;
 static atom_t ATOM_max_protocol_version;
 static atom_t ATOM_cipher_list;
 static atom_t ATOM_ecdh_curve;
+static atom_t ATOM_groups;
 static atom_t ATOM_root_certificates;
 static atom_t ATOM_sni_hook;
 static atom_t ATOM_alpn_protocols;
@@ -249,6 +250,7 @@ typedef struct pl_ssl
 
   char                *cipher_list;
   char                *ecdh_curve;
+  char                *groups;
   STACK_OF(X509_CRL)  *crl_list;
   char                *password;
   BOOL                 crl_required;
@@ -1984,6 +1986,7 @@ ssl_new(void)
         new->key_file            = NULL;
         new->cipher_list         = NULL;
         new->ecdh_curve          = NULL;
+        new->groups              = NULL;
         new->crl_list            = NULL;
         new->peer_cert_required  = false;
         new->crl_required        = false;
@@ -2015,6 +2018,7 @@ ssl_free(PL_SSL *config)
     free(config->key_file);
     free(config->cipher_list);
     free(config->ecdh_curve);
+    free(config->groups);
     if ( config->crl_list )
       sk_X509_CRL_pop_free(config->crl_list, X509_CRL_free);
     for (i = 0; i < config->num_cert_key_pairs; i++)
@@ -3048,6 +3052,44 @@ ssl_init_alpn_protos(PL_SSL *config)
   }
 }
 
+/* Set the key exchange groups from the groups/1 option.  This is the
+ * only way to ask for groups that are not elliptic curves, such as the
+ * post-quantum hybrid X25519MLKEM768.
+ *
+ * OpenSSL does not put an error on its queue if it rejects the list,
+ * so we raise a domain error rather than an ssl_error/4.  If the
+ * library cannot set groups we raise an error instead of ignoring the
+ * option: the caller may rely on it to refuse weaker key exchange.
+ */
+
+#if defined(HAVE_SSL_CTX_set1_groups_list)
+#define SSL_CTX_SET_GROUPS(ctx, list) SSL_CTX_set1_groups_list(ctx, list)
+#elif defined(SSL_CTX_set1_curves_list)	/* OpenSSL < 1.1.1 */
+#define SSL_CTX_SET_GROUPS(ctx, list) SSL_CTX_set1_curves_list(ctx, list)
+#endif
+
+static bool
+ssl_set_groups(PL_SSL *config)
+{ if ( config->groups )
+  {
+#ifdef SSL_CTX_SET_GROUPS
+    if ( !SSL_CTX_SET_GROUPS(config->ctx, config->groups) )
+    { term_t t;
+
+      ERR_clear_error();
+      return ( (t=PL_new_term_ref()) &&
+	       PL_put_atom_chars(t, config->groups) &&
+	       PL_domain_error("ssl_groups", t) );
+    }
+#else
+    return ssl_missing("groups");
+#endif
+  }
+
+  return true;
+}
+
+
 static bool
 set_malleable_options(PL_SSL *config)
 {
@@ -3057,14 +3099,13 @@ set_malleable_options(PL_SSL *config)
   /* In OpenSSL >= 1.1.0, ECDH support is always enabled.  Therefore,
    * if ecdh_curve/1 is not specified, we use the existing defaults.
    *
-   * In fact, OpenSSL 1.1.0 provides the new function
-   * SSL_CTX_set1_groups, which generalizes SSL_CTX_set_tmp_ecdh in
-   * that it lets us specify a *set* of curves and other groups.
-   * We should provide a binding for the more general function.
+   * This sets a single curve.  The groups/1 option generalizes this
+   * to a list of curves and other groups, see ssl_set_groups().  As
+   * both set the groups of the context, groups/1 overrules ecdh_curve/1.
    */
   char *curve = NULL;
 
-  if (config->ecdh_curve)
+  if ( config->ecdh_curve && !config->groups )
     curve = config->ecdh_curve;
 
   if (curve)
@@ -3085,6 +3126,9 @@ set_malleable_options(PL_SSL *config)
 #endif
   }
 #endif
+
+  if ( !ssl_set_groups(config) )
+    return false;
 
   if ( config->cipher_list &&
        !SSL_CTX_set_cipher_list(config->ctx, config->cipher_list))
@@ -3414,6 +3458,13 @@ parse_malleable_options(PL_SSL *conf, module_t module, term_t options)
 	return false;
 
       set_string(conf, ecdh_curve, s);
+    } else if ( name == ATOM_groups )
+    { char *s;
+
+      if ( !get_char_arg(1, head, &s) )
+	return false;
+
+      set_string(conf, groups, s);
     } else if ( name == ATOM_host )
     { char *s;
 
@@ -4103,6 +4154,7 @@ pl_ssl_copy_context(term_t term_old, term_t term_new)
   set_string(new, key_file,	    old->key_file);
   set_string(new, cipher_list,	    old->cipher_list);
   set_string(new, ecdh_curve,	    old->ecdh_curve);
+  set_string(new, groups,	    old->groups);
 
   new->cacerts = dup_cacert_stack(old->cacerts);
 
@@ -4440,6 +4492,7 @@ install_ssl4pl(void)
   MKATOM(max_protocol_version);
   MKATOM(cipher_list);
   MKATOM(ecdh_curve);
+  MKATOM(groups);
   MKATOM(root_certificates);
   MKATOM(sni_hook);
   MKATOM(sslv2);
